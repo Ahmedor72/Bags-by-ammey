@@ -121,7 +121,7 @@ if(!user){
 show("login");
 return;
 }
-alert("Your login ID: " + user.id);
+
 const {data,error}=await db
 .from("admin_users")
 .select("user_id")
