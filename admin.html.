@@ -1,0 +1,319 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bags by Ammey | Admin</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f5f2;color:#292522;font-family:Arial,sans-serif}
+header{background:#211b19;color:white;padding:23px 18px}
+header h2{margin:0;font-size:23px}
+header p{color:#d6c7b8;margin-bottom:0;font-size:13px}
+main{max-width:850px;margin:25px auto;padding:15px}
+.card{background:white;padding:22px;border-radius:15px;margin-bottom:20px;box-shadow:0 3px 15px #0000000b}
+h3{margin-top:0}
+input,textarea,button{width:100%;padding:13px;margin:7px 0;border-radius:8px;font-size:15px}
+input,textarea{border:1px solid #ddd;background:white}
+button{border:0;background:#30231e;color:white;font-weight:bold;cursor:pointer}
+button.secondary{background:#eee;color:#333}
+button.delete{background:#a52d2d}
+.product{display:flex;gap:13px;padding:14px 0;border-bottom:1px solid #eee;align-items:center}
+.product img{width:85px;height:85px;object-fit:cover;border-radius:9px}
+.product-info{flex:1;min-width:0}
+.product-info p{margin:5px 0;color:#777;font-size:13px}
+.actions{display:flex;gap:5px}
+.actions button{padding:9px;font-size:12px}
+#dashboard,#login{display:none}
+small{color:#777}
+</style>
+</head>
+<body>
+
+<header>
+<h2>BAGS BY AMMEY</h2>
+<p>Private Store Management Dashboard</p>
+</header>
+
+<main>
+
+<section id="login" class="card">
+<h3>Administrator Login</h3>
+<p>Sign in to manage your store.</p>
+<input id="email" type="email" placeholder="Your email address">
+<input id="password" type="password" placeholder="Your password">
+<button onclick="login()">Login to Dashboard</button>
+<p id="loginMessage"></p>
+</section>
+
+<section id="dashboard">
+
+<div class="card">
+<h3>Add / Edit Product</h3>
+<input id="name" placeholder="Product name">
+<input id="price" type="number" min="0" step="0.01" placeholder="Price (₦)">
+<input id="category" placeholder="Category (e.g. Handbags)">
+<textarea id="description" placeholder="Product description"></textarea>
+<label>Product picture</label>
+<input id="photo" type="file" accept="image/*">
+<small>Choose a product image from your iPhone.</small>
+<button onclick="saveProduct()">Publish Product</button>
+<button class="secondary" onclick="resetForm()">Clear Form</button>
+<p id="message"></p>
+</div>
+
+<div class="card">
+<h3>Your Products</h3>
+<div id="products">Loading products...</div>
+</div>
+
+<button class="secondary" onclick="logout()">Log Out</button>
+
+</section>
+</main>
+
+<script>
+const SUPABASE_URL="https://ctulafadeqdllffspvha.supabase.co";
+const SUPABASE_KEY="sb_publishable_3-5ouH-rHhMiVbIhzunirw_AWkjlJmF";
+
+const db=window.supabase.createClient(
+SUPABASE_URL,SUPABASE_KEY
+);
+
+let editingId=null;
+let oldImage=null;
+
+function show(id){
+document.getElementById("login").style.display="none";
+document.getElementById("dashboard").style.display="none";
+document.getElementById(id).style.display="block";
+}
+
+async function login(){
+const email=document.getElementById("email").value;
+const password=document.getElementById("password").value;
+const msg=document.getElementById("loginMessage");
+msg.textContent="Signing in...";
+
+const {data,error}=await db.auth.signInWithPassword({
+email,password
+});
+
+if(error){
+msg.textContent=error.message;
+return;
+}
+
+if(!data.user){
+msg.textContent="Login failed.";
+return;
+}
+
+await checkAdmin();
+}
+
+async function checkAdmin(){
+const {data:{user}}=await db.auth.getUser();
+
+if(!user){
+show("login");
+return;
+}
+
+const {data,error}=await db
+.from("admin_users")
+.select("user_id")
+.eq("user_id",user.id)
+.maybeSingle();
+
+if(error || !data){
+await db.auth.signOut();
+show("login");
+document.getElementById("loginMessage").textContent=
+"You are not authorized to access this dashboard.";
+return;
+}
+
+show("dashboard");
+loadProducts();
+}
+
+async function saveProduct(){
+const msg=document.getElementById("message");
+const name=document.getElementById("name").value.trim();
+const price=document.getElementById("price").value;
+const category=document.getElementById("category").value.trim();
+const description=document.getElementById("description").value.trim();
+const file=document.getElementById("photo").files[0];
+
+if(!name || !price || Number(price)<0){
+msg.textContent="Enter a product name and valid price.";
+return;
+}
+
+msg.textContent="Saving product...";
+
+let imageUrl=oldImage;
+
+if(file){
+const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+const path=Date.now()+"-"+safeName;
+
+const {error:uploadError}=await db.storage
+.from("Products")
+.upload(path,file,{upsert:false});
+
+if(uploadError){
+msg.textContent="Image upload failed: "+uploadError.message;
+return;
+}
+
+const {data}=db.storage.from("Products").getPublicUrl(path);
+imageUrl=data.publicUrl;
+}
+
+const product={
+name,
+price:Number(price),
+category,
+description,
+image_url:imageUrl,
+available:true
+};
+
+let result;
+
+if(editingId){
+result=await db.from("products")
+.update(product).eq("id",editingId);
+}else{
+result=await db.from("products").insert(product);
+}
+
+if(result.error){
+msg.textContent="Error: "+result.error.message;
+return;
+}
+
+msg.textContent="Product published successfully!";
+resetForm();
+loadProducts();
+}
+
+async function loadProducts(){
+const container=document.getElementById("products");
+container.textContent="Loading...";
+
+const {data,error}=await db.from("products")
+.select("*").order("created_at",{ascending:false});
+
+if(error){
+container.textContent=error.message;
+return;
+}
+
+container.innerHTML="";
+
+if(!data.length){
+container.textContent="No products yet. Add your first bag!";
+return;
+}
+
+data.forEach(p=>{
+const item=document.createElement("div");
+item.className="product";
+
+const img=document.createElement("img");
+img.src=p.image_url || "";
+img.alt=p.name;
+
+const info=document.createElement("div");
+info.className="product-info";
+
+const name=document.createElement("strong");
+name.textContent=p.name;
+
+const price=document.createElement("p");
+price.textContent="₦"+Number(p.price).toLocaleString();
+
+info.append(name,price);
+
+const actions=document.createElement("div");
+actions.className="actions";
+
+const edit=document.createElement("button");
+edit.textContent="Edit";
+edit.onclick=()=>editProduct(p.id);
+
+const del=document.createElement("button");
+del.textContent="Delete";
+del.className="delete";
+del.onclick=()=>deleteProduct(p.id);
+
+actions.append(edit,del);
+item.append(img,info,actions);
+container.append(item);
+});
+}
+
+async function editProduct(id){
+const {data,error}=await db.from("products")
+.select("*").eq("id",id).single();
+
+if(error){
+alert(error.message);
+return;
+}
+
+editingId=id;
+oldImage=data.image_url;
+
+document.getElementById("name").value=data.name;
+document.getElementById("price").value=data.price;
+document.getElementById("category").value=data.category || "";
+document.getElementById("description").value=data.description || "";
+document.getElementById("photo").value="";
+document.getElementById("message").textContent=
+"Editing product. Choose a new image only if you want to replace the old one.";
+
+window.scrollTo(0,0);
+}
+
+async function deleteProduct(id){
+if(!confirm("Are you sure you want to delete this product?"))return;
+
+const {error}=await db.from("products").delete().eq("id",id);
+
+if(error){
+alert(error.message);
+return;
+}
+
+loadProducts();
+}
+
+function resetForm(){
+editingId=null;
+oldImage=null;
+["name","price","category","description","photo"].forEach(id=>{
+document.getElementById(id).value="";
+});
+}
+
+async function logout(){
+await db.auth.signOut();
+show("login");
+}
+
+db.auth.getSession().then(({data})=>{
+if(data.session){
+checkAdmin();
+}else{
+show("login");
+}
+});
+</script>
+</body>
+</html>
